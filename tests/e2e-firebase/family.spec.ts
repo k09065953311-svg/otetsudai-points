@@ -92,6 +92,23 @@ test("親と子の2台で、報告から交換まで", async ({ browser }) => {
   await expect(vault.locator(".vault-gold")).toContainText("20");
   await expect(vault.locator(".vault-who li", { hasText: "ルリ" })).toContainText("20 G");
 
+  // 親: ルリの借金を設定 → 子: 返済を申請 → 親: 受け取る（本物のルールで確認）
+  await parent.getByRole("tab", { name: "冒険者" }).click();
+  await parent.getByRole("region", { name: "ルリの借金" }).getByRole("button", { name: "借金を設定する" }).click();
+  await parent.getByLabel("残りの借金（G）").fill("100");
+  await parent.getByRole("dialog").getByRole("button", { name: "保存する" }).click();
+  await expect(parent.getByRole("status")).toContainText("残り 100 G");
+  const debt = kid.getByRole("region", { name: "ルリの借金" });
+  await expect(debt.locator(".debt-left")).toContainText("100");
+  await debt.getByRole("button", { name: "借金を返す" }).click();
+  await kid.getByLabel(/返す G/).fill("30");
+  await kid.getByRole("dialog").getByRole("button", { name: "30 G を返す" }).click();
+  await expect(kid.getByRole("status")).toContainText("返済を申請しました");
+  await parent.getByRole("tab", { name: /承認/ }).click();
+  await parent.locator(".approve", { hasText: "借金の返済" }).getByRole("button", { name: "受け取った" }).click();
+  await expect(debt.locator(".debt-left")).toContainText("70");
+  await expect(kid.locator(".sec", { hasText: "使える G" })).toContainText("使える G：5");
+
   await parentCtx.close();
   await kidCtx.close();
   await otherCtx.close();

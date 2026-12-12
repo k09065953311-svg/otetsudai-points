@@ -148,6 +148,27 @@ describe("パーティ金庫（共同貯金）", () => {
   });
 });
 
+describe("借金の返済", () => {
+  const E = (id = "e1") => doc(as("u-ruri"), "families", F, "entries", id);
+  const setDebts = (debts: Record<string, unknown>) =>
+    env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore() as unknown as Firestore, "families", F, "meta", "debts"), debts));
+  it("借金が無いと返済の申請はできない", async () => {
+    await assertFails(setDoc(E(), entry({ kind: "repay", refId: null, title: "借金を返済", value: 100 })));
+  });
+  it("子どもは残りの借金までなら、自分の名前で返済を申請できる", async () => {
+    await setDebts({ ruri: { amount: 1000, repaid: 400, memo: "" }, rei: { amount: 50, repaid: 0, memo: "" } });
+    await assertSucceeds(setDoc(E(), entry({ kind: "repay", refId: null, title: "借金を返済", value: 600 })));
+    await assertFails(setDoc(E("e2"), entry({ id: "e2", kind: "repay", refId: null, value: 601 })));
+    await assertFails(setDoc(E("e3"), entry({ id: "e3", kind: "repay", refId: null, value: 0 })));
+    await assertFails(setDoc(E("e4"), entry({ id: "e4", kind: "repay", refId: null, value: 100, status: "ok" })));
+  });
+  it("子どもは借金の額を書き換えられない。親はできる", async () => {
+    await assertFails(setDoc(doc(as("u-ruri"), "families", F, "meta", "debts"), { ruri: { amount: 0, repaid: 0, memo: "" } }));
+    await assertSucceeds(setDoc(doc(as("u-mama"), "families", F, "meta", "debts"), { ruri: { amount: 500, repaid: 0, memo: "" } }));
+    await assertSucceeds(getDoc(doc(as("u-rei"), "families", F, "meta", "debts")));
+  });
+});
+
 describe("緊急クエスト", () => {
   const take = (uid: string, profileId: string, id: string) => {
     const db = as(uid);

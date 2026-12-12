@@ -40,7 +40,8 @@ export function initialFamily(): FamilyState {
     rewards: DEFAULT_REWARDS.map((r) => ({ ...r })),
     entries: [],
     urgent: null,
-    vault: { balance: 0, deposits: {} }
+    vault: { balance: 0, deposits: {} },
+    debts: {}
   };
 }
 
@@ -68,6 +69,9 @@ export function demoFamily(now: number): FamilyState {
   dep("v2", "rei", 500, 50);
   dep("v3", "ritsu", 300, 30);
   s.vault = { balance: 1800, deposits: { ruri: 1000, rei: 500, ritsu: 300 } };
+  // お試し用の借金: レイはマンガの前借りを返済中
+  s.entries.unshift({ id: "p1", profileId: "rei", kind: "repay", refId: null, title: "借金を返済", value: 300, status: "ok", createdAt: now - 20 * h, decidedAt: now - 20 * h, decidedBy: "mama", comment: null });
+  s.debts = { rei: { amount: 1000, repaid: 300, memo: "マンガの前借り" } };
   s.urgent = { id: "u-demo", title: "夕飯までに玄関をピカピカにせよ", reward: 60, deadline: now + 100 * 60_000, issuedBy: "mama", takenBy: null, done: false };
   return s;
 }

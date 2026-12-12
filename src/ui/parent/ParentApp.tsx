@@ -3,6 +3,9 @@ import { newId, type GuildStore } from "../../data/store";
 import {
   approve,
   cancelUrgent,
+  DEBT_MAX,
+  debtOf,
+  debtRemaining,
   giveBonus,
   issueUrgent,
   pendingEntries,
@@ -11,10 +14,11 @@ import {
   saveReward,
   revoke,
   saveArt,
-  sendBack
+  sendBack,
+  setDebt
 } from "../../domain/rules";
 import { QUEST_CATEGORIES, type Entry, type FamilyState, type Quest, type Reward } from "../../domain/types";
-import { Crest, Empty, EntryRow, Section, Sheet, Tabs, VaultPanel, UrgentPanel, timeLabel, useFeedback, useGuildState, useNow } from "../common";
+import { Crest, DebtPanel, Empty, EntryRow, Section, Sheet, Tabs, VaultPanel, UrgentPanel, timeLabel, useFeedback, useGuildState, useNow } from "../common";
 import { imageToDataUrl } from "../image";
 import { ART_ROLES, Portrait, type ArtSlot } from "../Portrait";
 
@@ -83,6 +87,8 @@ function Check({ store, state, me, now }: Props) {
           ? `パーティ金庫から「${e.title}」を交換しました`
           : e.kind === "deposit"
             ? `${name(e.profileId)}の ${e.value} G を金庫に入れました`
+            : e.kind === "repay"
+              ? `${name(e.profileId)}から ${e.value} G の返済を受け取りました`
             : `${name(e.profileId)}に ${e.value} G を付与しました`,
       e.kind !== "shop"
     );
@@ -111,6 +117,7 @@ function Check({ store, state, me, now }: Props) {
             shop: "ごほうびの交換申請",
             vaultShop: "パーティ金庫での交換申請（みんなのごほうび）",
             deposit: "パーティ金庫への貯金（戻せません）",
+            repay: `借金の返済（残り ${debtRemaining(state, e.profileId).toLocaleString()} G）`,
             urgent: "緊急クエストの達成報告",
             quest: "クエストの達成報告",
             bonus: "ボーナス"
@@ -125,7 +132,7 @@ function Check({ store, state, me, now }: Props) {
                     {kid.name}：{e.title}
                   </div>
                   <div style={{ fontSize: 12, color: "var(--ink-dim)" }}>
-                    {kind}・{timeLabel(e.createdAt, now)}・{isExchange || e.kind === "deposit" ? "−" : "+"}
+                    {kind}・{timeLabel(e.createdAt, now)}・{isExchange || e.kind === "deposit" || e.kind === "repay" ? "−" : "+"}
                     {e.value} G
                   </div>
                 </div>
@@ -141,7 +148,7 @@ function Check({ store, state, me, now }: Props) {
                   {isExchange ? "キャンセル" : "差し戻す"}
                 </button>
                 <button className="btn btn-gold" onClick={() => ok(e)}>
-                  {isExchange ? "渡した" : "承認する"}
+                  {isExchange ? "渡した" : e.kind === "repay" ? "受け取った" : "承認する"}
                 </button>
               </div>
             </div>
@@ -194,6 +201,9 @@ function Kids({ store, state, me, now, extra }: Props & { extra?: ReactNode }) {
   const [reason, setReason] = useState("");
   const [undo, setUndo] = useState<Entry | null>(null);
   const [undoReason, setUndoReason] = useState("");
+  const [debtFor, setDebtFor] = useState<string | null>(null);
+  const [debtLeft, setDebtLeft] = useState(0);
+  const [debtMemo, setDebtMemo] = useState("");
   const recent = state.entries.slice(-40).reverse();
   const nameOf = (id: string) => state.profiles.find((p) => p.id === id)?.name ?? "";
   return (
@@ -217,6 +227,28 @@ function Kids({ store, state, me, now, extra }: Props & { extra?: ReactNode }) {
         ))}
       </div>
       <VaultPanel state={state} now={now} />
+      <Section title="借金" aside="親だけが設定できます" />
+      <div className="stack">
+        {kids.map((k) => (
+          <DebtPanel
+            key={k.id}
+            state={state}
+            kid={k}
+            now={now}
+            showHistory={false}
+            action={
+              <button className="mini" onClick={() => {
+                const d = debtOf(state, k.id);
+                setDebtFor(k.id);
+                setDebtLeft(debtRemaining(state, k.id));
+                setDebtMemo(d.memo);
+              }}>
+                {debtOf(state, k.id).amount > 0 ? "借金を変更する" : "借金を設定する"}
+              </button>
+            }
+          />
+        ))}
+      </div>
       {extra}
       <Section title="最近の記録" aside={`${recent.length} 件`} />
       <div className="list">
@@ -254,6 +286,8 @@ function Kids({ store, state, me, now, extra }: Props & { extra?: ReactNode }) {
                 ? `払った ${undo.value} G が戻ります。`
                 : undo.kind === "deposit"
                   ? `金庫から ${undo.value} G を本人に戻します。`
+                  : undo.kind === "repay"
+                    ? `返した ${undo.value} G を本人に戻し、借金が ${undo.value} G 増えます。`
                   : undo.kind === "vaultShop"
                     ? `金庫に ${undo.value} G が戻ります。`
                     : `付けた ${undo.value} G が減ります。`}
@@ -270,13 +304,61 @@ function Kids({ store, state, me, now, extra }: Props & { extra?: ReactNode }) {
                 await fb.run(
                   store,
                   (s) => revoke(s, e.id, me, undoReason, Date.now()),
-                  e.kind === "shop" || e.kind === "deposit" ? `${e.value} G を${nameOf(e.profileId)}に戻しました` : e.kind === "vaultShop" ? `${e.value} G を金庫に戻しました` : `${nameOf(e.profileId)}の ${e.value} G を取り消しました`
+                  e.kind === "shop" || e.kind === "deposit" || e.kind === "repay" ? `${e.value} G を${nameOf(e.profileId)}に戻しました` : e.kind === "vaultShop" ? `${e.value} G を金庫に戻しました` : `${nameOf(e.profileId)}の ${e.value} G を取り消しました`
                 );
               }}
             >
               取り消す
             </button>
           </div>
+        </Sheet>
+      )}
+      {debtFor && (
+        <Sheet title={`${nameOf(debtFor)}の借金`} onClose={() => setDebtFor(null)}>
+          <form
+            className="form"
+            onSubmit={async (ev) => {
+              ev.preventDefault();
+              const kid = debtFor;
+              if (await fb.run(store, (s) => setDebt(s, me, kid, debtLeft, debtMemo), debtLeft > 0 ? `${nameOf(kid)}の借金を残り ${debtLeft.toLocaleString()} G にしました` : `${nameOf(kid)}の借金を 0 G（完済）にしました`))
+                setDebtFor(null);
+            }}
+          >
+            {(() => {
+              const d = debtOf(state, debtFor);
+              const rem = debtRemaining(state, debtFor);
+              return (
+                <span style={{ fontSize: 13, color: "var(--ink-dim)" }}>
+                  いまの残り {rem.toLocaleString()} G
+                  {d.amount > 0 && rem > 0 ? `（借りた合計 ${d.amount.toLocaleString()} G・返した ${d.repaid.toLocaleString()} G）` : ""}
+                </span>
+              );
+            })()}
+            <div className="seg">
+              {[100, 500, 1000].map((v) => (
+                <button key={v} type="button" onClick={() => setDebtLeft(Math.min(DEBT_MAX, debtLeft + v))}>
+                  +{v} G
+                </button>
+              ))}
+              <button type="button" aria-pressed={debtLeft === 0} onClick={() => setDebtLeft(0)}>
+                0 にする
+              </button>
+            </div>
+            <label htmlFor="debt-left">
+              残りの借金（G）
+              <input id="debt-left" type="number" inputMode="numeric" min={0} max={DEBT_MAX} value={debtLeft} onChange={(ev) => setDebtLeft(Math.floor(Number(ev.target.value)))} />
+            </label>
+            <label htmlFor="debt-memo">
+              何の借金？（子どもに表示・なくてもOK）
+              <input id="debt-memo" value={debtMemo} maxLength={20} onChange={(ev) => setDebtMemo(ev.target.value)} placeholder="例：ゲームの前借り" />
+            </label>
+            <div className="note">
+              子どもは交換所から G で少しずつ返せます。返済は「承認」タブで受け取ると確定します。
+            </div>
+            <button className="btn btn-gold" type="submit" disabled={!(debtLeft >= 0 && debtLeft <= DEBT_MAX)}>
+              保存する
+            </button>
+          </form>
         </Sheet>
       )}
       {bonusFor && (

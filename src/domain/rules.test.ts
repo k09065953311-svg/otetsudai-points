@@ -3,6 +3,9 @@ import {
   applyMutations,
   approve,
   availableCoins,
+  debtLeftToRequest,
+  debtOf,
+  debtRemaining,
   giveBonus,
   GuildError,
   issueUrgent,
@@ -11,10 +14,12 @@ import {
   reportQuest,
   requestDeposit,
   requestExchange,
+  requestRepay,
   requestVaultExchange,
   revoke,
   saveQuest,
   sendBack,
+  setDebt,
   takeUrgent,
   vaultAvailable,
   vaultOf,
@@ -297,5 +302,80 @@ describe("パーティ金庫（3人の共同貯金）", () => {
     s = run(s, revoke(s, "d1", "papa", "押し間違い", NOW));
     expect(coins(s, "rei").coins).toBe(2000);
     expect(vaultOf(s)).toEqual({ balance: 0, deposits: { rei: 0 } });
+  });
+});
+
+describe("借金（子ども1人ずつ）", () => {
+  it("借金は親だけが設定でき、子ども1人ずつ別々に持つ", () => {
+    let s = withCoins("rei", 1000);
+    expect(() => setDebt(s, "rei", "rei", 500, "")).toThrow(GuildError);
+    expect(() => setDebt(s, "papa", "mama", 500, "")).toThrow(GuildError);
+    expect(() => setDebt(s, "papa", "rei", -1, "")).toThrow(GuildError);
+    s = run(s, setDebt(s, "papa", "rei", 800, " ゲームの前借り "));
+    s = run(s, setDebt(s, "mama", "ritsu", 200, ""));
+    expect(debtOf(s, "rei")).toEqual({ amount: 800, repaid: 0, memo: "ゲームの前借り" });
+    expect(debtRemaining(s, "ritsu")).toBe(200);
+    expect(debtRemaining(s, "ruri")).toBe(0);
+  });
+
+  it("返済は申請で G が予約され、親が受け取ると借金が減る。累計（ランク）は減らない", () => {
+    let s = withCoins("rei", 1000);
+    s = run(s, setDebt(s, "papa", "rei", 800, ""));
+    s = run(s, requestRepay(s, "rei", 300, NOW, "p1"));
+    expect(availableCoins(s, "rei")).toBe(700);
+    expect(debtRemaining(s, "rei")).toBe(800);
+    expect(debtLeftToRequest(s, "rei")).toBe(500);
+    s = run(s, approve(s, "p1", "mama", NOW));
+    expect(coins(s, "rei")).toMatchObject({ coins: 700, total: 1000 });
+    expect(debtOf(s, "rei")).toMatchObject({ amount: 800, repaid: 300 });
+  });
+
+  it("残りの借金・使える G より多くは返せない。借金が無ければ返せない", () => {
+    let s = withCoins("rei", 1000);
+    expect(() => requestRepay(s, "rei", 10, NOW, "p0")).toThrow(/借金はありません/);
+    s = run(s, setDebt(s, "papa", "rei", 500, ""));
+    expect(() => requestRepay(s, "rei", 501, NOW, "p1")).toThrow(GuildError);
+    expect(() => requestRepay(s, "rei", 0, NOW, "p1")).toThrow(GuildError);
+    s = run(s, requestRepay(s, "rei", 400, NOW, "p1"));
+    expect(() => requestRepay(s, "rei", 101, NOW, "p2")).toThrow(/100 G/);
+    const poor = run(withCoins("ritsu", 50), setDebt(withCoins("ritsu", 50), "papa", "ritsu", 500, ""));
+    expect(() => requestRepay(poor, "ritsu", 60, NOW, "p3")).toThrow(/使える G が足りません/);
+  });
+
+  it("差し戻すと G は戻り借金は減らない。承認の取り消しで借金が元に戻る", () => {
+    let s = withCoins("ruri", 600);
+    s = run(s, setDebt(s, "papa", "ruri", 600, ""));
+    s = run(s, requestRepay(s, "ruri", 200, NOW, "p1"));
+    s = run(s, sendBack(s, "p1", "papa", "", NOW));
+    expect(availableCoins(s, "ruri")).toBe(600);
+    s = run(s, requestRepay(s, "ruri", 200, NOW, "p2"));
+    s = run(s, approve(s, "p2", "papa", NOW));
+    s = run(s, revoke(s, "p2", "papa", "押し間違い", NOW));
+    expect(coins(s, "ruri").coins).toBe(600);
+    expect(debtRemaining(s, "ruri")).toBe(600);
+  });
+
+  it("親は返し途中の借金を増やしたり減らしたりでき、返した額は残る。申請中の分より少なくはできない", () => {
+    let s = withCoins("rei", 1000);
+    s = run(s, setDebt(s, "papa", "rei", 800, "マンガ"));
+    s = run(s, requestRepay(s, "rei", 300, NOW, "p1"));
+    s = run(s, approve(s, "p1", "papa", NOW));
+    s = run(s, setDebt(s, "papa", "rei", 1000, "マンガ＋ゲーム"));
+    expect(debtOf(s, "rei")).toEqual({ amount: 1300, repaid: 300, memo: "マンガ＋ゲーム" });
+    s = run(s, requestRepay(s, "rei", 200, NOW, "p2"));
+    expect(() => setDebt(s, "papa", "rei", 100, "")).toThrow(/申請中/);
+  });
+
+  it("完済したあとに新しく貸すと、0から数え直す", () => {
+    let s = withCoins("ritsu", 500);
+    s = run(s, setDebt(s, "papa", "ritsu", 300, ""));
+    s = run(s, requestRepay(s, "ritsu", 300, NOW, "p1"));
+    s = run(s, approve(s, "p1", "papa", NOW));
+    expect(debtRemaining(s, "ritsu")).toBe(0);
+    expect(() => requestRepay(s, "ritsu", 1, NOW, "p2")).toThrow(GuildError);
+    s = run(s, setDebt(s, "mama", "ritsu", 100, "おやつ"));
+    expect(debtOf(s, "ritsu")).toEqual({ amount: 100, repaid: 0, memo: "おやつ" });
+    // 数え直したあとは、前の借金の返済は取り消せない（借金がおかしくならないように）
+    expect(() => revoke(s, "p1", "papa", "", NOW)).toThrow(GuildError);
   });
 });

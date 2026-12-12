@@ -3,12 +3,15 @@ import { newId, type GuildStore } from "../../data/store";
 import {
   availableCoins,
   dayKey as dayKeyOf,
+  debtLeftToRequest,
+  debtOf,
   findProfile,
   questBlockReason,
   questsFor,
   reportQuest,
   requestDeposit,
   requestExchange,
+  requestRepay,
   requestVaultExchange,
   rewardBlockReason,
   vaultRewardBlockReason,
@@ -17,7 +20,7 @@ import {
 import { QUEST_CATEGORIES, type FamilyState, type Quest } from "../../domain/types";
 import { GuildDoor } from "./GuildDoor";
 import { TitleScreen } from "./TitleScreen";
-import { Empty, EntryRow, GuildCard, Section, Sheet, Tabs, UrgentPanel, VaultPanel, useFeedback, useGuildState, useNow } from "../common";
+import { DebtPanel, Empty, EntryRow, GuildCard, Section, Sheet, Tabs, UrgentPanel, VaultPanel, useFeedback, useGuildState, useNow } from "../common";
 
 type Tab = "home" | "board" | "shop" | "log";
 
@@ -122,7 +125,7 @@ function Home(props: Props) {
   const { state, me, now } = props;
   const kid = findProfile(state, me);
   const today = dayKeyOf(now);
-  const doneToday = state.entries.filter((e) => e.profileId === me && e.kind !== "shop" && e.status !== "back" && dayKeyOf(e.createdAt) === today).length;
+  const doneToday = state.entries.filter((e) => e.profileId === me && (e.kind === "quest" || e.kind === "urgent" || e.kind === "bonus") && e.status !== "back" && dayKeyOf(e.createdAt) === today).length;
   const quests = questsFor(state, me).filter((q) => !questBlockReason(state, me, q, now));
   const waiting = state.entries.filter((e) => e.profileId === me && e.status === "wait").length;
   return (
@@ -177,8 +180,27 @@ function Shop({ store, state, me, now }: Props) {
   const [saving, setSaving] = useState(false);
   const [amount, setAmount] = useState(10);
   const kidsCount = state.profiles.filter((p) => p.role === "kid").length;
+  const kid = findProfile(state, me);
+  const hasDebt = debtOf(state, me).amount > 0;
+  const repayMax = Math.min(can, debtLeftToRequest(state, me));
+  const [repaying, setRepaying] = useState(false);
+  const [repay, setRepay] = useState(10);
   return (
     <>
+      {hasDebt && (
+        <DebtPanel
+          state={state}
+          kid={kid}
+          now={now}
+          action={
+            debtLeftToRequest(state, me) > 0 && (
+              <button className="btn btn-gold" disabled={repayMax <= 0} onClick={() => { setRepay(Math.min(repayMax, 50)); setRepaying(true); }}>
+                {repayMax > 0 ? "借金を返す" : "使える G がありません"}
+              </button>
+            )
+          }
+        />
+      )}
       <VaultPanel
         state={state}
         now={now}
@@ -237,6 +259,35 @@ function Shop({ store, state, me, now }: Props) {
         })}
       </div>
       <div className="note">申請すると G が予約され、親が渡した時点で確定します。</div>
+      {repaying && (
+        <Sheet title="借金を返す" onClose={() => setRepaying(false)}>
+          <form
+            className="form"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (await fb.run(store, (s) => requestRepay(s, me, repay, Date.now(), newId("p")), `${repay} G の返済を申請しました。親が受け取ると借金が減るよ`)) setRepaying(false);
+            }}
+          >
+            <div className="seg">
+              {[10, 50, 100].filter((v) => v < repayMax).map((v) => (
+                <button key={v} type="button" aria-pressed={repay === v} onClick={() => setRepay(v)}>
+                  {v} G
+                </button>
+              ))}
+              <button type="button" aria-pressed={repay === repayMax} onClick={() => setRepay(repayMax)}>
+                {repayMax === debtLeftToRequest(state, me) ? "全額" : "全部"}
+              </button>
+            </div>
+            <label htmlFor="repay-amount">
+              返す G（使える G：{can.toLocaleString()}・残りの借金：{debtLeftToRequest(state, me).toLocaleString()} G）
+              <input id="repay-amount" type="number" inputMode="numeric" min={1} max={repayMax} value={repay} onChange={(e) => setRepay(Math.floor(Number(e.target.value)))} />
+            </label>
+            <button className="btn btn-gold" type="submit" disabled={!(repay >= 1 && repay <= repayMax)}>
+              {repay > 0 ? `${repay.toLocaleString()} G を返す` : "返す"}
+            </button>
+          </form>
+        </Sheet>
+      )}
       {saving && (
         <Sheet title="パーティ金庫に貯金" onClose={() => setSaving(false)}>
           <form

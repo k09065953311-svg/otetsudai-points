@@ -261,3 +261,28 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .check{display:flex !important;align-items:center;gap:8px;font-size:13px}
 .form .check input{width:20px;height:20px;min-height:0;padding:0;flex:0 0 auto;accent-color:var(--brass)}
 @media (prefers-reduced-motion:reduce){.vault-bar i{transition:none}}
+
+/* ---- 借金（子ども1人ずつ） ---- */
+.debt{border-radius:16px;padding:14px 16px;display:grid;gap:8px;border:1px solid rgba(255,107,90,.55);
+  background:radial-gradient(120% 90% at 100% 0%,rgba(255,107,90,.18),transparent 60%),linear-gradient(160deg,#2b2030,#1a1f3a)}
+.debt-done{border-color:var(--brass);background:radial-gradient(120% 90% at 100% 0%,rgba(224,179,84,.22),transparent 60%),linear-gradient(160deg,#2a2346,#1a1f3a)}
+.debt-none{border-color:var(--wall-3);background:var(--wall-2)}
+.debt-none .label{color:var(--ink-dim)}
+.debt-left .debt-clear.debt-zero{color:var(--ink-dim);font-size:20px}
+.debt-head{display:flex;justify-content:space-between;align-items:flex-end;gap:10px}
+.debt .label{font-size:10px;letter-spacing:.24em;color:#ff9b8c}
+.debt-done .label{color:var(--brass)}
+.debt h2{margin:2px 0 0;font-family:var(--display);font-weight:400;font-size:18px;display:flex;align-items:center;gap:8px}
+.debt h2 .crest{width:26px;height:26px;font-size:12px}
+.debt .sub{font-size:12px;color:var(--ink-dim)}
+.debt-left{display:flex;align-items:baseline;gap:4px;white-space:nowrap}
+.debt-left small{font-size:11px;color:var(--ink-dim)}
+.debt-left b{font-family:var(--display);font-weight:400;font-size:28px;color:#ff9b8c;line-height:1;font-variant-numeric:tabular-nums}
+.debt-left span{color:var(--ink-dim);font-size:13px}
+.debt-left .debt-clear{color:var(--brass);font-size:24px}
+.debt-bar{height:10px;border-radius:99px;overflow:hidden;background:var(--wall)}
+.debt-bar i{display:block;height:100%;background:linear-gradient(90deg,var(--brass-dim),var(--brass));transition:width .5s}
+.debt-nums{display:flex;justify-content:space-between;font-size:11px;color:var(--ink-dim);font-variant-numeric:tabular-nums}
+.debt-actions{display:flex;gap:8px}
+.debt-actions .btn{flex:1}
+@media (prefers-reduced-motion:reduce){.debt-bar i{transition:none}}
