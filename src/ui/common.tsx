@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { GuildStore, Build } from "../data/store";
-import { GuildError, rankOf, reservedCoins, vaultOf, vaultReserved } from "../domain/rules";
+import { GuildError, debtOf, rankOf, repayReserved, reservedCoins, vaultOf, vaultReserved } from "../domain/rules";
 import type { Entry, FamilyState, Profile, UrgentQuest } from "../domain/types";
 
 // ---- データ ----
@@ -230,7 +230,8 @@ const KIND_LABEL: Record<Entry["kind"], string> = {
   shop: "交換",
   bonus: "ボーナス",
   deposit: "金庫に貯金",
-  vaultShop: "金庫で交換"
+  vaultShop: "金庫で交換",
+  repay: "借金の返済"
 };
 
 export function EntryRow({
@@ -252,11 +253,11 @@ export function EntryRow({
     e.status === "wait"
       ? ["p-wait", "承認待ち"]
       : e.status === "ok"
-        ? ["p-ok", exchange ? "交換済み" : e.kind === "deposit" ? "貯金済み" : e.kind === "bonus" ? "ボーナス" : "承認"]
+        ? ["p-ok", exchange ? "交換済み" : e.kind === "deposit" ? "貯金済み" : e.kind === "repay" ? "返済済み" : e.kind === "bonus" ? "ボーナス" : "承認"]
         : e.revokedAt
           ? ["p-back", "取り消し"]
           : ["p-back", exchange ? "キャンセル" : "差し戻し"];
-  const minus = exchange || e.kind === "deposit";
+  const minus = exchange || e.kind === "deposit" || e.kind === "repay";
   return (
     <div className="log">
       <div style={{ minWidth: 0 }}>
@@ -363,6 +364,71 @@ export function VaultPanel({ state, now, action }: { state: FamilyState; now: nu
           <div className="list">
             {history.map((e) => (
               <EntryRow key={e.id} e={e} state={state} now={now} showName />
+            ))}
+          </div>
+        </details>
+      )}
+    </section>
+  );
+}
+
+/** 子ども1人の借金。残り・返した割合・メモ。返し終わったら「完済」 */
+export function DebtPanel({ state, kid, now, action, showHistory = true }: { state: FamilyState; kid: Profile; now: number; action?: ReactNode; showHistory?: boolean }) {
+  const d = debtOf(state, kid.id);
+  const left = Math.max(0, d.amount - d.repaid);
+  const pending = repayReserved(state, kid.id);
+  const done = d.amount > 0 && left === 0;
+  const pct = d.amount > 0 ? Math.min(100, (d.repaid / d.amount) * 100) : 0;
+  const history = state.entries
+    .filter((e) => e.profileId === kid.id && e.kind === "repay" && e.status !== "back")
+    .slice(-5)
+    .reverse();
+  return (
+    <section className={`debt${done ? " debt-done" : d.amount === 0 ? " debt-none" : ""}`} aria-label={`${kid.name}の借金`}>
+      <div className="debt-head">
+        <div style={{ minWidth: 0 }}>
+          <span className="label">{done ? "PAID OFF" : "DEBT"}</span>
+          <h2>
+            <Crest p={kid} />
+            {kid.name}の借金
+          </h2>
+          {d.memo && <span className="sub">{d.memo}</span>}
+        </div>
+        <div className="debt-left">
+          {done ? (
+            <b className="debt-clear">完済！</b>
+          ) : d.amount === 0 ? (
+            <b className="debt-clear debt-zero">なし</b>
+          ) : (
+            <>
+              <small>残り</small>
+              <b>{left.toLocaleString()}</b>
+              <span>G</span>
+            </>
+          )}
+        </div>
+      </div>
+      {d.amount > 0 ? (
+        <>
+          <div className="debt-bar" role="img" aria-label={`${d.amount.toLocaleString()} G のうち ${d.repaid.toLocaleString()} G 返済済み`}>
+            <i style={{ width: `${pct}%` }} />
+          </div>
+          <div className="debt-nums">
+            <span>返した {d.repaid.toLocaleString()} G</span>
+            <span>借りた合計 {d.amount.toLocaleString()} G</span>
+          </div>
+        </>
+      ) : (
+        <span className="sub">借金はありません</span>
+      )}
+      {pending > 0 && <span className="vault-note">{pending.toLocaleString()} G を返済の申請中（親の受け取り待ち）</span>}
+      {action}
+      {showHistory && history.length > 0 && (
+        <details className="vault-log">
+          <summary>返済の記録（最近の5件）</summary>
+          <div className="list">
+            {history.map((e) => (
+              <EntryRow key={e.id} e={e} state={state} now={now} />
             ))}
           </div>
         </details>

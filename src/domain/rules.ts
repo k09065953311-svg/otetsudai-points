@@ -3,7 +3,7 @@
 // 各操作は「何をどう書き換えるか」(Mutation の一覧) を返す。
 // お試しモードはそれを手元の状態に、Firebase モードは Firestore に適用する。
 
-import { QUEST_CATEGORIES, type Entry, type FamilyState, type GuildArt, type Profile, type Quest, type QuestCategory, type Reward, type UrgentQuest, type Vault } from "./types";
+import { QUEST_CATEGORIES, type Entry, type FamilyState, type GuildArt, type Profile, type Quest, type QuestCategory, type Reward, type UrgentQuest, type Vault, type Debt, type Debts } from "./types";
 
 export class GuildError extends Error {}
 
@@ -14,7 +14,8 @@ export type Mutation =
   | { op: "putReward"; reward: Reward }
   | { op: "putUrgent"; urgent: UrgentQuest | null }
   | { op: "putArt"; art: GuildArt }
-  | { op: "putVault"; vault: Vault };
+  | { op: "putVault"; vault: Vault }
+  | { op: "putDebts"; debts: Debts };
 
 // ---- ランク ----
 
@@ -60,10 +61,13 @@ export function weekStart(ts: number): number {
 
 // ---- 残高 ----
 
-/** 交換申請中・貯金申請中（親がまだ承認していない）G の合計 */
+/** G を払う申請（交換・貯金・返済）。親が承認するまで G は予約される */
+const PAYING_KINDS: ReadonlyArray<Entry["kind"]> = ["shop", "deposit", "repay"];
+
+/** 交換申請中・貯金申請中・返済申請中（親がまだ承認していない）G の合計 */
 export function reservedCoins(state: FamilyState, profileId: string): number {
   return state.entries
-    .filter((e) => e.profileId === profileId && (e.kind === "shop" || e.kind === "deposit") && e.status === "wait")
+    .filter((e) => e.profileId === profileId && PAYING_KINDS.includes(e.kind) && e.status === "wait")
     .reduce((sum, e) => sum + e.value, 0);
 }
 
@@ -101,6 +105,35 @@ export function vaultRewardBlockReason(state: FamilyState, reward: Reward, now: 
     return `今週はもう${reward.weeklyLimit}回交換しました`;
   }
   return null;
+}
+
+// ---- 借金（子ども1人ずつ） ----
+
+export function debtOf(state: FamilyState, kidId: string): Debt {
+  const d = state.debts?.[kidId];
+  return { amount: d?.amount ?? 0, repaid: d?.repaid ?? 0, memo: d?.memo ?? "" };
+}
+
+/** 残りの借金（承認待ちの返済はまだ引かない） */
+export function debtRemaining(state: FamilyState, kidId: string): number {
+  const d = debtOf(state, kidId);
+  return Math.max(0, d.amount - d.repaid);
+}
+
+/** 返済申請中（親がまだ受け取っていない）G */
+export function repayReserved(state: FamilyState, kidId: string): number {
+  return state.entries
+    .filter((e) => e.profileId === kidId && e.kind === "repay" && e.status === "wait")
+    .reduce((sum, e) => sum + e.value, 0);
+}
+
+/** これから返済を申請できる G（残りの借金 − 申請中の返済） */
+export function debtLeftToRequest(state: FamilyState, kidId: string): number {
+  return Math.max(0, debtRemaining(state, kidId) - repayReserved(state, kidId));
+}
+
+function withDebt(state: FamilyState, kidId: string, debt: Debt): Debts {
+  return { ...(state.debts ?? {}), [kidId]: debt };
 }
 
 // ---- 参照 ----
@@ -264,6 +297,19 @@ export function requestVaultExchange(state: FamilyState, kidId: string, rewardId
   ];
 }
 
+/** 借金を G で返す申請。G は予約され、親が受け取った（承認した）時点で借金が減る */
+export function requestRepay(state: FamilyState, kidId: string, value: number, now: number, id: string): Mutation[] {
+  findKid(state, kidId);
+  if (!Number.isInteger(value) || value <= 0) throw new GuildError("返す G を1以上の整数で入れてください");
+  const left = debtLeftToRequest(state, kidId);
+  if (left <= 0) throw new GuildError(debtRemaining(state, kidId) > 0 ? "残りの借金はぜんぶ返済申請中です" : "借金はありません");
+  if (value > left) throw new GuildError(`残りの借金（${left.toLocaleString()} G）より多くは返せません`);
+  if (value > availableCoins(state, kidId)) throw new GuildError(`使える G が足りません（使える G：${availableCoins(state, kidId)}）`);
+  return [
+    { op: "putEntry", entry: newEntry({ id, profileId: kidId, kind: "repay", refId: null, title: "借金を返済", value, createdAt: now }) }
+  ];
+}
+
 // ---- 親の操作 ----
 
 /** 承認。クエストなら G が増え、交換なら G が減って確定する */
@@ -283,6 +329,16 @@ export function approve(state: FamilyState, entryId: string, parentId: string, n
         op: "putVault",
         vault: { balance: v.balance + e.value, deposits: { ...v.deposits, [kid.id]: (v.deposits[kid.id] ?? 0) + e.value } }
       }
+    ];
+  }
+  if (e.kind === "repay") {
+    if (kid.coins < e.value) throw new GuildError(`${kid.name}の G が足りません`);
+    const d = debtOf(state, kid.id);
+    if (d.amount - d.repaid < e.value) throw new GuildError(`残りの借金（${(d.amount - d.repaid).toLocaleString()} G）より多い返済です。差し戻してください`);
+    return [
+      { op: "putEntry", entry: decided },
+      { op: "putProfile", profile: { ...kid, coins: kid.coins - e.value } },
+      { op: "putDebts", debts: withDebt(state, kid.id, { ...d, repaid: d.repaid + e.value }) }
     ];
   }
   if (e.kind === "vaultShop") {
@@ -340,6 +396,15 @@ export function revoke(state: FamilyState, entryId: string, parentId: string, re
     return [
       { op: "putEntry", entry: revoked },
       { op: "putVault", vault: { ...v, balance: v.balance + e.value } }
+    ];
+  }
+  if (e.kind === "repay") {
+    const d = debtOf(state, kid.id);
+    if (d.repaid < e.value) throw new GuildError("借金を設定し直したあとなので、この返済は取り消せません");
+    return [
+      { op: "putEntry", entry: revoked },
+      { op: "putProfile", profile: { ...kid, coins: kid.coins + e.value } },
+      { op: "putDebts", debts: withDebt(state, kid.id, { ...d, repaid: d.repaid - e.value }) }
     ];
   }
   if (e.kind === "deposit") {
@@ -453,6 +518,28 @@ export function saveReward(state: FamilyState, parentId: string, reward: Reward)
   return [{ op: "putReward", reward: { ...reward, title: reward.title.trim() } }];
 }
 
+export const DEBT_MAX = 1_000_000;
+
+/**
+ * 親が子どもの「残りの借金」を決める（新しく貸す・増やす・減らす・0 で完済扱い）。
+ * 返済の申請中の分より少なくはできない。返し途中なら「返した額」はそのまま残る。
+ */
+export function setDebt(state: FamilyState, parentId: string, kidId: string, remaining: number, memo: string): Mutation[] {
+  findParent(state, parentId);
+  findKid(state, kidId);
+  if (!Number.isInteger(remaining) || remaining < 0 || remaining > DEBT_MAX) {
+    throw new GuildError(`残りの借金は0〜${DEBT_MAX.toLocaleString()} G の整数で入れてください`);
+  }
+  const pending = repayReserved(state, kidId);
+  if (remaining < pending) {
+    throw new GuildError(`返済の申請中（${pending.toLocaleString()} G）があります。先に承認か差し戻しをしてください`);
+  }
+  const d = debtOf(state, kidId);
+  // 前の借金を返し終わっていれば、新しい借金として0から数え直す（返し終わった額は記録に残る）
+  const repaid = d.amount - d.repaid <= 0 ? 0 : d.repaid;
+  return [{ op: "putDebts", debts: withDebt(state, kidId, { amount: repaid + remaining, repaid, memo: memo.trim() }) }];
+}
+
 /** 1枚あたりの上限（data URL の文字数）。2枚で Firestore の1件 1MB に収まるように */
 export const ART_MAX_CHARS = 420_000;
 
@@ -501,6 +588,9 @@ export function applyMutations(state: FamilyState, muts: Mutation[]): FamilyStat
         break;
       case "putVault":
         s = { ...s, vault: m.vault };
+        break;
+      case "putDebts":
+        s = { ...s, debts: m.debts };
         break;
     }
   }

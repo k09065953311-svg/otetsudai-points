@@ -174,8 +174,47 @@ test("3人のパーティ金庫に貯金し、みんなのごほうびを金庫�
   await expect(page.getByRole("region", { name: "パーティ金庫" })).toContainText("300");
 });
 
+test("親が借金を設定し、子どもが G で返済して、親が受け取ると借金が減る", async ({ page }) => {
+  // 親がルリの借金を設定（子どもごとに別々）
+  await switchTo(page, "父");
+  await page.getByRole("tab", { name: "冒険者" }).click();
+  const ruriDebt = page.getByRole("region", { name: "ルリの借金" });
+  await expect(ruriDebt).toContainText("借金はありません");
+  await expect(page.getByRole("region", { name: "レイの借金" })).toContainText("700");
+  await ruriDebt.getByRole("button", { name: "借金を設定する" }).click();
+  await page.getByLabel("残りの借金（G）").fill("300");
+  await page.getByLabel(/何の借金/).fill("ゲームの前借り");
+  await page.getByRole("dialog").getByRole("button", { name: "保存する" }).click();
+  await expect(page.getByRole("status")).toContainText("ルリの借金を残り 300 G にしました");
+  await expect(ruriDebt).toContainText("300");
+
+  // ルリは交換所から 100 G 返す
+  await switchTo(page, "ルリ");
+  await page.getByRole("tab", { name: "交換所" }).click();
+  const mine = page.getByRole("region", { name: "ルリの借金" });
+  await expect(mine).toContainText("ゲームの前借り");
+  await expect(page.getByRole("region", { name: "レイの借金" })).toHaveCount(0);
+  await mine.getByRole("button", { name: "借金を返す" }).click();
+  await page.getByLabel(/返す G/).fill("100");
+  await page.getByRole("dialog").getByRole("button", { name: "100 G を返す" }).click();
+  await expect(page.getByRole("status")).toContainText("返済を申請しました");
+  await expect(mine).toContainText("100 G を返済の申請中");
+  await expect(page.locator(".sec", { hasText: "交換所" })).toContainText("使える G：1,140");
+
+  // 母が受け取る → 残り 200 G
+  await switchTo(page, "母");
+  await page.locator(".approve", { hasText: "借金の返済" }).getByRole("button", { name: "受け取った" }).click();
+  await expect(page.getByRole("status")).toContainText("ルリから 100 G の返済を受け取りました");
+  await switchTo(page, "ルリ");
+  await page.getByRole("tab", { name: "交換所" }).click();
+  await expect(mine.locator(".debt-left")).toContainText("200");
+
+  // 子どもは借金の額を変えられない（ボタンが無い）
+  await expect(mine.getByRole("button", { name: /借金を(設定|変更)/ })).toHaveCount(0);
+});
+
 test("画面が横にはみ出さない", async ({ page }) => {
-  for (const name of ["ルリ", "母"]) {
+  for (const name of ["ルリ", "レイ", "母"]) {
     await switchTo(page, name);
     const tabs = page.getByRole("tab");
     for (let i = 0; i < (await tabs.count()); i++) {

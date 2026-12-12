@@ -51,6 +51,19 @@ export interface Vault {
   deposits: Record<string, number>;
 }
 
+/** 子ども1人の借金。額は親だけが決め、子どもは G で少しずつ返す（返済は親の承認で確定） */
+export interface Debt {
+  /** 借りた G の合計（親が設定） */
+  amount: number;
+  /** これまでに返した G の合計 */
+  repaid: number;
+  /** 何の借金か（子どもに表示） */
+  memo: string;
+}
+
+/** 子どもの id ごとの借金 */
+export type Debts = Record<string, Debt>;
+
 /** 緊急クエスト（時限ミッション）。同時に1つだけ */
 export interface UrgentQuest {
   id: string;
@@ -65,8 +78,8 @@ export interface UrgentQuest {
   done: boolean;
 }
 
-/** deposit = パーティ金庫への貯金 / vaultShop = 金庫からのみんなのごほうび交換 */
-export type EntryKind = "quest" | "urgent" | "shop" | "bonus" | "deposit" | "vaultShop";
+/** deposit = パーティ金庫への貯金 / vaultShop = 金庫からのみんなのごほうび交換 / repay = 借金の返済 */
+export type EntryKind = "quest" | "urgent" | "shop" | "bonus" | "deposit" | "vaultShop" | "repay";
 export type EntryStatus = "wait" | "ok" | "back";
 
 /** 報告・交換・ボーナスの記録。G の増減はすべてこの記録の承認で起きる */
@@ -103,4 +116,5 @@ export interface FamilyState {
   urgent: UrgentQuest | null;
   art?: GuildArt | null;
   vault?: Vault | null;
+  debts?: Debts | null;
 }

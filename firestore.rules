@@ -111,6 +111,13 @@ service cloud.firestore {
           && request.resource.data.value == resource.data.value;
         allow delete: if false;
 
+        // 子どもの借金の残り（借金が無ければ 0）
+        function debtLeft(pid) {
+          let path = /databases/$(database)/documents/families/$(fid)/meta/debts;
+          let d = exists(path) ? get(path).data.get(pid, {}) : {};
+          return d.get('amount', 0) - d.get('repaid', 0);
+        }
+
         function rewardOf(rid) { return get(/databases/$(database)/documents/families/$(fid)/rewards/$(rid)).data; }
 
         // 子どもの報告は「自分の名前・承認待ち・本当の報酬額・いまの時刻」でなければ通らない
@@ -127,6 +134,8 @@ service cloud.firestore {
               || (d.kind == 'shop' && rewardOf(d.refId).price == d.value && rewardOf(d.refId).get('shared', false) == false)
               // パーティ金庫への貯金（G は親の承認で動く）と、みんなのごほうびの交換申請
               || (d.kind == 'deposit' && d.refId == null && d.value > 0)
+              // 借金の返済申請（残りの借金まで。G は親の承認で動く）
+              || (d.kind == 'repay' && d.refId == null && d.value > 0 && d.value <= debtLeft(d.profileId))
               || (d.kind == 'vaultShop' && rewardOf(d.refId).price == d.value && rewardOf(d.refId).get('shared', false) == true)
               || (d.kind == 'urgent' && urgentAfter.id == d.refId && urgentAfter.reward == d.value
                   && urgentAfter.takenBy == d.profileId)

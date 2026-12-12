@@ -41,7 +41,7 @@ import {
 } from "firebase/firestore";
 import { applyMutations, GuildError, normalizeQuest, type Mutation } from "../domain/rules";
 import { initialFamily } from "../domain/seed";
-import type { Entry, FamilyState, GuildArt, Profile, Quest, Reward, Role, UrgentQuest, Vault } from "../domain/types";
+import type { Debts, Entry, FamilyState, GuildArt, Profile, Quest, Reward, Role, UrgentQuest, Vault } from "../domain/types";
 import { firebaseConfig as config, firebaseConfigured } from "./config";
 import type { Build, GuildStore } from "./store";
 
@@ -198,6 +198,12 @@ export function createFirestoreStore(familyId: string): GuildStore {
     })
   );
   unsubs.push(
+    onSnapshot(doc(fam, "meta", "debts"), (snap) => {
+      state = { ...state, debts: (snap.data() as Debts | undefined) ?? null };
+      emit();
+    })
+  );
+  unsubs.push(
     onSnapshot(doc(fam, "meta", "art"), (snap) => {
       state = { ...state, art: (snap.data() as GuildArt | undefined) ?? null };
       emit();
@@ -226,6 +232,8 @@ export function createFirestoreStore(familyId: string): GuildStore {
         return doc(fam, "meta", "art");
       case "putVault":
         return doc(fam, "meta", "vault");
+      case "putDebts":
+        return doc(fam, "meta", "debts");
     }
   };
 
@@ -257,12 +265,14 @@ export function createFirestoreStore(familyId: string): GuildStore {
           else if (ref.id === "urgent") fresh = { ...fresh, urgent: (data.urgent as UrgentQuest | null) ?? null };
           else if (ref.id === "art") fresh = { ...fresh, art: data as GuildArt };
           else if (ref.id === "vault") fresh = { ...fresh, vault: data as Vault };
+          else if (ref.id === "debts") fresh = { ...fresh, debts: data as Debts };
         }
         for (const m of build(fresh)) {
           const ref = refOf(m);
           if (m.op === "putUrgent") tx.set(ref, { urgent: m.urgent });
           else if (m.op === "putArt") tx.set(ref, m.art);
           else if (m.op === "putVault") tx.set(ref, m.vault);
+          else if (m.op === "putDebts") tx.set(ref, m.debts);
           else tx.set(ref, m.op === "putEntry" ? m.entry : m.op === "putProfile" ? m.profile : m.op === "putQuest" ? m.quest : m.reward);
         }
       });
